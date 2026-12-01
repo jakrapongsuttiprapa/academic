@@ -1992,13 +1992,29 @@ function renderSkeletonStats() {
     });
 }
 
-function loadDashboardStats() {
-    renderSkeletonStats();
-    callAPI('getDashboardStats').then(response => {
-        const res = JSON.parse(response);
-        const c = document.getElementById('stats-container');
-        if (res.status !== 'success') { c.innerHTML = ''; return; }
-        const d = res.data;
+// ════════════════════════════════════════
+// แคชข้อมูลสาธารณะไว้ในเครื่องผู้ใช้
+// Apps Script ตอบช้า (บางครั้ง 3-6 วินาที) ถ้ารอทุกครั้งจะเห็นหน้าโหลดทุกครั้งที่เข้าเว็บ
+// วิธีแก้: วาดจากแคชทันที แล้วค่อยยิงไปถามของใหม่เบื้องหลัง ต่างกันค่อยวาดทับ
+// เก็บเฉพาะข้อมูลที่เปิดเผยอยู่แล้ว (จำนวนนักเรียน / เมนู / รูป) ไม่มีรหัสผ่าน
+// ════════════════════════════════════════
+const CACHE_KEY = 'gsb_cache_v1_';
+const CACHE_TTL = 7 * 24 * 60 * 60 * 1000;   // เก่าเกิน 7 วันถือว่าใช้ไม่ได้
+
+function cacheGet(k) {
+    try {
+        const o = JSON.parse(localStorage.getItem(CACHE_KEY + k) || 'null');
+        if (!o || !o.t || (Date.now() - o.t) > CACHE_TTL) return null;
+        return o.d;
+    } catch (e) { return null; }   // โหมดส่วนตัว/ปิดคุกกี้ — ถือว่าไม่มีแคช
+}
+function cacheSet(k, d) {
+    try { localStorage.setItem(CACHE_KEY + k, JSON.stringify({ t: Date.now(), d: d })); }
+    catch (e) { /* เก็บไม่ได้ก็ยังใช้เว็บได้ปกติ */ }
+}
+
+function renderStats(d) {
+    const c = document.getElementById('stats-container');
         // mark = ลายน้ำเลขไทยประจำการ์ด (๏ คือฟองมัน ใช้กับยอดรวม)
         const cell = (k, v, icon, tone) => '<div class="stat-card ' + tone + '">' +
             '<div class="stat-ic"><i class="fa-solid ' + icon + '"></i></div>' +
@@ -2008,9 +2024,23 @@ function loadDashboardStats() {
                       cell('มัธยมศึกษาปีที่ 4', d.m4, 'fa-graduation-cap', 'sc-m4') +
                       cell('มัธยมศึกษาปีที่ 5', d.m5, 'fa-graduation-cap', 'sc-m5') +
                       cell('มัธยมศึกษาปีที่ 6', d.m6, 'fa-graduation-cap', 'sc-m6');
+}
+
+function loadDashboardStats() {
+    const cached = cacheGet('stats');
+    if (cached) renderStats(cached);          // มีของเก่า — วาดเลย ไม่ต้องเห็นหน้าโหลด
+    else        renderSkeletonStats();        // เข้าครั้งแรกเท่านั้นที่เห็นโครงร่าง
+
+    callAPI('getDashboardStats').then(response => {
+        const res = JSON.parse(response);
+        const c = document.getElementById('stats-container');
+        if (res.status !== 'success') { if (!cached) c.innerHTML = ''; return; }
+        // เหมือนเดิมก็ไม่ต้องวาดใหม่ กันหน้ากระพริบตอนข้อมูลไม่เปลี่ยน
+        if (JSON.stringify(res.data) !== JSON.stringify(cached)) renderStats(res.data);
+        cacheSet('stats', res.data);
     }).catch(err => {
-        document.getElementById('stats-container').innerHTML = '';
-        handleScriptError(err);
+        // มีของเก่าค้างอยู่ก็ปล่อยให้ใช้ต่อ ดีกว่าโชว์หน้าว่าง
+        if (!cached) { document.getElementById('stats-container').innerHTML = ''; handleScriptError(err); }
     });
 }
 
@@ -2045,24 +2075,21 @@ function renderSkeletonCards(n) {
 
 const btnMap = { purple:'t-violet', blue:'t-sky', pink:'t-rose', orange:'t-amber', teal:'t-jade' };
 
-function loadWebCards() {
-    renderSkeletonCards();
-    callAPI('getWebCards').then(res => {
-        const r = JSON.parse(res);
-        const container = document.getElementById('all-cards-container');
-        const section = document.getElementById('menu-section');
-        container.innerHTML = '';
-        if (r.status !== 'success' || !r.data.length) { section.classList.add('hidden'); return; }
-        section.classList.remove('hidden');
-        const cnt = document.getElementById('cards-count');
-        if (cnt) cnt.textContent = r.data.length + ' รายการ';
-        try { localStorage.setItem('gsb_card_n', String(r.data.length)); } catch (e) { /* ไม่เก็บก็ยังใช้ได้ */ }
+function renderCards(list) {
+    const container = document.getElementById('all-cards-container');
+    const section = document.getElementById('menu-section');
+    container.innerHTML = '';
+    if (!list || !list.length) { section.classList.add('hidden'); return; }
+    section.classList.remove('hidden');
+    const cnt = document.getElementById('cards-count');
+    if (cnt) cnt.textContent = list.length + ' รายการ';
+    try { localStorage.setItem('gsb_card_n', String(list.length)); } catch (e) { /* ไม่เก็บก็ยังใช้ได้ */ }
 
-        r.data.forEach(card => {
-            const cls  = btnMap[card.color] || 't-violet';
-            const icon = card.icon || 'fa-star';
-            const el = document.createElement('div');
-            el.className = 'tile ' + cls;
+    list.forEach(card => {
+        const cls  = btnMap[card.color] || 't-violet';
+        const icon = card.icon || 'fa-star';
+        const el = document.createElement('div');
+        el.className = 'tile ' + cls;
             el.innerHTML =
                 '<div class="tile-head">' +
                     (card.img
@@ -2084,11 +2111,28 @@ function loadWebCards() {
                 else openCard(card);
             });
             container.appendChild(el);
-        });
+    });
+}
+
+function loadWebCards() {
+    const cached = cacheGet('cards');
+    if (cached) renderCards(cached);      // มีของเก่า — เมนูขึ้นทันที
+    else        renderSkeletonCards();
+
+    callAPI('getWebCards').then(res => {
+        const r = JSON.parse(res);
+        if (r.status !== 'success') {
+            if (!cached) { renderCards([]); }
+            return;
+        }
+        if (JSON.stringify(r.data) !== JSON.stringify(cached)) renderCards(r.data);
+        cacheSet('cards', r.data);
     }).catch(err => {
-        document.getElementById('all-cards-container').innerHTML = '';
-        document.getElementById('menu-section').classList.add('hidden');
-        handleScriptError(err);
+        if (!cached) {
+            document.getElementById('all-cards-container').innerHTML = '';
+            document.getElementById('menu-section').classList.add('hidden');
+            handleScriptError(err);
+        }
     });
 }
 
@@ -2119,11 +2163,16 @@ function askCardPassword(card) {
 
 // การตั้งค่าที่หน้าแรกต้องใช้ (โลโก้ / hero)
 function loadPublicSettings() {
+    // ใช้ค่าที่จำไว้ก่อน รูปกับเลย์เอาต์จะได้ไม่กระพริบจากค่า default ไปเป็นค่าจริง
+    const cached = cacheGet('settings');
+    if (cached) applyBranding(cached);
+
     callAPI('getPublicSettings').then(res => {
         const r = JSON.parse(res);
         if (r.status !== 'success') return;
-        applyBranding(r.data);
-    }).catch(() => { /* ใช้รูป default ที่ฝังไว้ในหน้าเว็บต่อไป */ });
+        if (JSON.stringify(r.data) !== JSON.stringify(cached)) applyBranding(r.data);
+        cacheSet('settings', r.data);
+    }).catch(() => { /* ใช้ค่าที่จำไว้ หรือรูป default ที่ฝังในไฟล์ต่อไป */ });
 }
 
 /**
